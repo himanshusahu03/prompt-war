@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import math
 import json
+import logging
+import math
 import os
 import re
 import uuid
@@ -10,6 +11,8 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 import httpx
+
+logger = logging.getLogger("yearlens.engine")
 
 from app.models import (
     AnalysisOverview,
@@ -103,6 +106,14 @@ def _get_http_client() -> httpx.AsyncClient:
     return _SHARED_CLIENT
 
 
+async def close_http_client() -> None:
+    """Gracefully close the pooled HTTP client on shutdown."""
+    global _SHARED_CLIENT
+    if _SHARED_CLIENT is not None and not _SHARED_CLIENT.is_closed:
+        await _SHARED_CLIENT.aclose()
+    _SHARED_CLIENT = None
+
+
 def _mean(values: list[float]) -> float:
     return sum(values) / len(values) if values else 0.0
 
@@ -118,42 +129,41 @@ async def _call_llm(
 ) -> str:
     """Invoke live Gemini or OpenAI-compatible chat endpoint via pooled httpx client."""
     client = _get_http_client()
-    if True:
-        if provider == "gemini":
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-            body: dict[str, Any] = {
-                "systemInstruction": {"parts": [{"text": system_prompt}]},
-                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                "generationConfig": {"temperature": 0.4},
-            }
-            if expect_json:
-                body["generationConfig"]["responseMimeType"] = "application/json"
-            resp = await client.post(url, json=body)
-            resp.raise_for_status()
-            data = resp.json()
-            candidates = data.get("candidates") or []
-            if not candidates:
-                raise RuntimeError("Gemini returned no candidates.")
-            parts = (candidates[0].get("content") or {}).get("parts") or []
-            return "".join(p.get("text", "") for p in parts).strip()
-
-        # OpenAI / Custom compatible
-        url = f"{base_url}/chat/completions"
-        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-        payload: dict[str, Any] = {
-            "model": model,
-            "temperature": 0.4,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
+    if provider == "gemini":
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        body: dict[str, Any] = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "generationConfig": {"temperature": 0.4},
         }
         if expect_json:
-            payload["response_format"] = {"type": "json_object"}
-        resp = await client.post(url, headers=headers, json=payload)
+            body["generationConfig"]["responseMimeType"] = "application/json"
+        resp = await client.post(url, json=body)
         resp.raise_for_status()
         data = resp.json()
-        return data["choices"][0]["message"]["content"].strip()
+        candidates = data.get("candidates") or []
+        if not candidates:
+            raise RuntimeError("Gemini returned no candidates.")
+        parts = (candidates[0].get("content") or {}).get("parts") or []
+        return "".join(p.get("text", "") for p in parts).strip()
+
+    # OpenAI / Custom compatible
+    url = f"{base_url}/chat/completions"
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    payload: dict[str, Any] = {
+        "model": model,
+        "temperature": 0.4,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+    if expect_json:
+        payload["response_format"] = {"type": "json_object"}
+    resp = await client.post(url, headers=headers, json=payload)
+    resp.raise_for_status()
+    data = resp.json()
+    return data["choices"][0]["message"]["content"].strip()
 
 
 async def test_engine_connection(req_cfg: EngineConfigRequest) -> dict[str, Any]:
@@ -818,20 +828,18 @@ Aim for 6 to 8 high-signal insights spanning pattern, turning_point, blind_spot,
 
 
 _TOKEN_RE = re.compile(r"[a-z0-9]{2,}")
+_TFIDF_INDEX_CACHE: dict[str, Any] = {"sig": None, "doc_tfs": [], "idf": {}, "d_norms": []}
 
 
 def _tokenize_tfidf(text: str) -> list[str]:
     return [t for t in _TOKEN_RE.findall(text.lower()) if t not in STOPWORDS]
 
 
-def _retrieve_relevant_entries(question: str, entries: list[YearEntry], top_k: int = 8) -> list[YearEntry]:
-    """Zero-dependency TF-IDF cosine similarity retriever (fast startup, no sklearn/scipy)."""
-    if not entries:
-        return []
-    q_tokens = _tokenize_tfidf(question)
-    if not q_tokens:
-        return []
-    q_tf = Counter(q_tokens)
+def _get_tfidf_index(entries: list[YearEntry]) -> tuple[list[Counter[str]], dict[str, float], list[float]]:
+    """Cache document TF vectors, IDF weights, and norms across repeated Q&A queries."""
+    sig = (len(entries), tuple(e.id for e in entries[:3]), entries[-1].id if entries else "")
+    if _TFIDF_INDEX_CACHE["sig"] == sig:
+        return _TFIDF_INDEX_CACHE["doc_tfs"], _TFIDF_INDEX_CACHE["idf"], _TFIDF_INDEX_CACHE["d_norms"]
 
     doc_tfs: list[Counter[str]] = []
     df: Counter[str] = Counter()
@@ -843,28 +851,35 @@ def _retrieve_relevant_entries(question: str, entries: list[YearEntry], top_k: i
             df[term] += 1
 
     n_docs = len(entries)
-    idf: dict[str, float] = {}
-    for term in q_tf:
-        idf[term] = math.log((1 + n_docs) / (1 + df.get(term, 0))) + 1.0
+    idf = {term: math.log((1 + n_docs) / (1 + count)) + 1.0 for term, count in df.items()}
+    d_norms = [
+        math.sqrt(sum(((1.0 + math.log(c)) * idf[t]) ** 2 for t, c in tf.items())) or 1.0
+        for tf in doc_tfs
+    ]
+    _TFIDF_INDEX_CACHE.update({"sig": sig, "doc_tfs": doc_tfs, "idf": idf, "d_norms": d_norms})
+    return doc_tfs, idf, d_norms
 
-    q_vec = {t: (1.0 + math.log(cnt)) * idf[t] for t, cnt in q_tf.items()}
+
+def _retrieve_relevant_entries(question: str, entries: list[YearEntry], top_k: int = 8) -> list[YearEntry]:
+    """Zero-dependency cached TF-IDF cosine similarity retriever."""
+    if not entries:
+        return []
+    q_tokens = _tokenize_tfidf(question)
+    if not q_tokens:
+        return []
+    q_tf = Counter(q_tokens)
+    doc_tfs, idf, d_norms = _get_tfidf_index(entries)
+
+    q_vec = {t: (1.0 + math.log(cnt)) * idf[t] for t, cnt in q_tf.items() if t in idf}
+    if not q_vec:
+        return []
     q_norm = math.sqrt(sum(v * v for v in q_vec.values())) or 1.0
 
     scored: list[tuple[float, YearEntry]] = []
-    for e, tf in zip(entries, doc_tfs):
-        if not tf:
-            continue
-        dot = 0.0
-        for t, qv in q_vec.items():
-            dcnt = tf.get(t)
-            if dcnt:
-                dot += qv * ((1.0 + math.log(dcnt)) * idf[t])
+    for e, tf, d_norm in zip(entries, doc_tfs, d_norms):
+        dot = sum(qv * ((1.0 + math.log(tf[t])) * idf[t]) for t, qv in q_vec.items() if t in tf)
         if dot <= 0.0:
             continue
-        # Normalize doc vector magnitude using log-tf and smoothed idf
-        d_norm = math.sqrt(
-            sum(((1.0 + math.log(c)) * (math.log((1 + n_docs) / (1 + df[t])) + 1.0)) ** 2 for t, c in tf.items())
-        ) or 1.0
         sim = dot / (q_norm * d_norm)
         if sim > 0.04:
             scored.append((sim, e))
@@ -1174,12 +1189,13 @@ Return JSON:
             d = json.loads(raw)
             new_title = str(d.get("new_title") or prev_title)
             new_summary = str(d.get("new_summary") or prev_summary)
-            new_detail = str(d.get("new_detail") or prev_detail if "prev_detail" in locals() else insight.detail)
+            new_detail = str(d.get("new_detail") or insight.detail)
             nc = d.get("new_confidence")
             if nc in {"strong", "moderate", "thin"}:
                 new_conf = nc
             engine_reply = str(d.get("engine_response") or "Updated conclusion with your context.")
         except Exception as exc:
+            logger.warning("Live reshape LLM call failed, falling back to local reshape: %s", exc)
             engine_reply = ""
 
     if not engine_reply:
@@ -1346,8 +1362,8 @@ Generate 6-8 items (at least 2 keep, 2 stop, 2 start) and 4 quarters."""
                     items=items,
                     quarters=quarters,
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Live plan LLM call failed, falling back to local plan builder: %s", exc)
 
     # --- Local Grounded Plan Builder ---
     def _cites(ins: Optional[Insight]) -> list[Citation]:
@@ -1621,8 +1637,8 @@ Return JSON:
             subtitle = sanitize(str(d.get("subtitle") or subtitle))
             cover_note = sanitize(str(d.get("cover_note") or cover_note))
             closing_note = sanitize(str(d.get("closing_note") or closing_note))
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Live story LLM polish failed, using sanitized local narrative: %s", exc)
 
     stats = [
         {"label": "Shareable moments", "value": str(len(public_entries))},

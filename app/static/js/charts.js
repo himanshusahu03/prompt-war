@@ -69,7 +69,9 @@ export function renderYearArcChart(months = []) {
 
   return `
     <div class="chart-wrap">
-      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img" aria-label="12-month energy and calendar load chart">
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img" aria-labelledby="arcChartTitle arcChartDesc">
+        <title id="arcChartTitle">12-month energy and calendar load chart</title>
+        <desc id="arcChartDesc">Line graph showing average monthly energy from minus 2 to plus 2 alongside meeting load bars and dashed amber bands marking thin-evidence months.</desc>
         ${gaps}
         <line x1="${padL}" y1="${midY}" x2="${W - padR}" y2="${midY}" stroke="#d2c9b8" stroke-dasharray="4 4" />
         <text x="${padL - 8}" y="${padT + 8}" text-anchor="end" font-size="10" fill="#797267" font-family="JetBrains Mono, monospace">+2</text>
@@ -101,14 +103,15 @@ export function renderCoverageHeatmap(months = []) {
   const cellCls = (n) => (n <= 0 ? "hm-0" : n === 1 ? "hm-1" : n <= 3 ? "hm-2" : "hm-3");
   return `
     <div class="chart-wrap">
-      <div class="heatmap-grid">
-        <div></div>
-        ${months.map((m) => `<div class="hm-head">${esc(m.label)}</div>`).join("")}
+      <div class="heatmap-grid" role="table" aria-label="12-month source coverage matrix">
+        <div role="columnheader"><span class="sr-only">Source Type</span></div>
+        ${months.map((m) => `<div class="hm-head" role="columnheader">${esc(m.label)}</div>`).join("")}
         ${rows.map((r) => `
-          <div class="hm-label">${r.label}</div>
+          <div class="hm-label" role="rowheader">${r.label}</div>
           ${months.map((m) => {
             const n = m[r.key] || 0;
-            return `<div class="hm-cell ${cellCls(n)}" title="${esc(m.label)} · ${r.label}: ${n} entries">${n || "·"}</div>`;
+            const aria = `${m.label} ${r.label}: ${n} ${n === 1 ? "entry" : "entries"}`;
+            return `<div class="hm-cell ${cellCls(n)}" role="cell" aria-label="${esc(aria)}" title="${esc(aria)}">${n || "·"}</div>`;
           }).join("")}
         `).join("")}
       </div>

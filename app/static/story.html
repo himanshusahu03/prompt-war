@@ -15,12 +15,13 @@
   </style>
 </head>
 <body>
-  <div class="public-wrap" id="publicRoot">
+  <a class="skip-link" href="#publicRoot">Skip to story content</a>
+  <main class="public-wrap" id="publicRoot" tabindex="-1" aria-live="polite">
     <div class="empty-state">
-      <div class="spinner dark" style="margin:0 auto 12px"></div>
+      <div class="spinner dark" style="margin:0 auto 12px" aria-hidden="true"></div>
       <p class="muted">Loading shared year-in-review story…</p>
     </div>
-  </div>
+  </main>
 
   <script type="module">
     const storyId = window.location.pathname.split("/").filter(Boolean).pop();

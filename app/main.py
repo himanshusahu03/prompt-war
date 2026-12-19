@@ -4,7 +4,9 @@ import html
 import json
 import os
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+import logging
 from pathlib import Path
 from typing import Any, Optional
 
@@ -18,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from app.engine import (
     answer_question,
+    close_http_client,
     compute_month_summaries,
     generate_plan,
     generate_story,
@@ -26,6 +29,8 @@ from app.engine import (
     run_analysis,
     test_engine_connection,
 )
+
+logger = logging.getLogger("yearlens.main")
 from app.models import (
     ChatMessage,
     EngineConfigRequest,
@@ -53,19 +58,35 @@ load_dotenv()
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
-app = FastAPI(title="Yearlens", version="1.0.0")
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    """Pre-warm default workspace state on startup and close pooled HTTP connections on shutdown."""
+    await _get_or_init_state()
+    yield
+    await close_http_client()
+
+
+_allowed_origins_env = os.getenv("CORS_ORIGINS", "http://127.0.0.1:8088,http://localhost:8088")
+_allowed_origins = [o.strip() for o in _allowed_origins_env.split(",") if o.strip()]
+
+app = FastAPI(title="Yearlens", version="1.0.0", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
+    allow_origins=_allowed_origins,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
 
 @app.middleware("http")
-async def add_cache_headers(request: Request, call_next):
+async def add_security_and_cache_headers(request: Request, call_next):
+    """Attach standard security headers and appropriate static/API caching policies."""
     response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     path = request.url.path
     if path.startswith("/static/css/") or path.startswith("/static/js/"):
         response.headers.setdefault("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400")
@@ -249,7 +270,8 @@ async def upload_source(
     raw_bytes = await file.read()
     if len(raw_bytes) > 15 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="File exceeds 15 MB limit.")
-    filename = file.filename or "upload.txt"
+    raw_name = file.filename or "upload.txt"
+    filename = Path(raw_name).name.replace("..", "").strip() or "upload.txt"
     text, fmt = extract_text_from_binary(filename, raw_bytes)
     chosen_kind: Optional[SourceKind] = None
     if kind and kind in {"journal", "calendar", "expense", "project", "retro", "activity", "other"}:

@@ -64,7 +64,9 @@ function updateChrome() {
   $("topbarOwner").textContent = st.owner_name;
   $("topbarYear").textContent = String(st.year);
   $("modePersonalBtn").classList.toggle("active", st.mode === "personal");
+  $("modePersonalBtn").setAttribute("aria-pressed", String(st.mode === "personal"));
   $("modeTeamBtn").classList.toggle("active", st.mode === "team");
+  $("modeTeamBtn").setAttribute("aria-pressed", String(st.mode === "team"));
 
   const privCount = (st.entries || []).filter((e) => isEntryPrivate(e)).length;
   $("privacyPillText").textContent = `${privCount} private`;
@@ -78,7 +80,10 @@ function updateChrome() {
   $("badgeStory").textContent = st.story?.privacy_audit?.verified_clean ? "✓" : "!";
 
   document.querySelectorAll(".nav-item").forEach((b) => {
-    b.classList.toggle("active", b.dataset.view === S.view);
+    const active = b.dataset.view === S.view;
+    b.classList.toggle("active", active);
+    if (active) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
   });
 
   const cfg = loadAiConfig();
@@ -259,11 +264,21 @@ function renderOverview() {
   `;
 }
 
-// ---------- VIEW: SOURCES & PRIVACY ----------
-function renderSources() {
-  const st = S.state;
-  const sources = st.sources || [];
-  const entries = (st.entries || []).filter((e) => {
+function renderEntryRows(entries) {
+  return entries.slice(0, 60).map((e) => {
+    const priv = isEntryPrivate(e);
+    return `<tr class="${priv ? "is-private" : ""}">
+      <td class="mono" style="white-space:nowrap;font-size:12px">${esc(e.date || "undated")}</td>
+      <td class="small"><strong>${esc(e.kind)}</strong><br/><span class="muted">${esc(e.row_ref || "")}</span></td>
+      <td><button type="button" class="btn-ghost" style="text-align:left;padding:0;border:none;background:none;font-weight:600;color:var(--ink)" data-open-entry="${esc(e.id)}">${esc(e.title)}</button><div class="small muted">${esc(e.text.slice(0, 120))}${e.text.length > 120 ? "…" : ""}</div></td>
+      <td class="mono small" style="white-space:nowrap">${e.energy_score != null ? `E: ${e.energy_score > 0 ? "+" : ""}${e.energy_score}` : ""}${e.amount != null ? `<br/>$${e.amount.toFixed(0)}` : ""}${e.duration_hours != null ? `<br/>${e.duration_hours.toFixed(1)}h` : ""}</td>
+      <td><button type="button" class="btn btn-sm ${priv ? "btn-primary" : ""}" aria-pressed="${priv}" data-toggle-entry-priv="${esc(e.id)}" data-val="${e.is_private ? "false" : "true"}">${priv ? "🔒 Private" : "Shareable"}</button></td>
+    </tr>`;
+  }).join("");
+}
+
+function getFilteredEntries() {
+  return (S.state?.entries || []).filter((e) => {
     if (S.sourceFilter === "private" && !isEntryPrivate(e)) return false;
     if (S.sourceFilter !== "all" && S.sourceFilter !== "private" && e.kind !== S.sourceFilter) return false;
     if (S.sourceSearch) {
@@ -272,6 +287,13 @@ function renderSources() {
     }
     return true;
   });
+}
+
+// ---------- VIEW: SOURCES & PRIVACY ----------
+function renderSources() {
+  const st = S.state;
+  const sources = st.sources || [];
+  const entries = getFilteredEntries();
 
   return `
     <div class="stack">
@@ -396,8 +418,9 @@ function renderSources() {
       <!-- Entry Browser -->
       <div class="card">
         <div class="flex items-center justify-between wrap gap-2" style="margin-bottom:12px">
-          <h3 style="font-family:var(--font-serif);font-size:20px;margin:0">Individual Entries (${entries.length})</h3>
+          <h3 id="entryBrowserTitle" style="font-family:var(--font-serif);font-size:20px;margin:0">Individual Entries (${entries.length})</h3>
           <div class="flex gap-2 wrap">
+            <label for="sourceFilterSelect" class="sr-only">Filter entries by source type</label>
             <select class="select" id="sourceFilterSelect" style="width:auto">
               <option value="all" ${S.sourceFilter === "all" ? "selected" : ""}>All kinds</option>
               <option value="private" ${S.sourceFilter === "private" ? "selected" : ""}>🔒 Private only</option>
@@ -407,28 +430,20 @@ function renderSources() {
               <option value="project" ${S.sourceFilter === "project" ? "selected" : ""}>Projects</option>
               <option value="retro" ${S.sourceFilter === "retro" ? "selected" : ""}>Retros</option>
             </select>
+            <label for="sourceSearchInput" class="sr-only">Search entries</label>
             <input class="input" id="sourceSearchInput" style="width:220px" placeholder="Search entries…" value="${esc(S.sourceSearch)}" />
           </div>
         </div>
         <div style="overflow-x:auto">
-          <table class="entry-table">
+          <table class="entry-table" aria-label="Source entries">
             <thead>
-              <tr><th>Date</th><th>Source</th><th>Excerpt</th><th>Signal</th><th>Privacy</th></tr>
+              <tr><th scope="col">Date</th><th scope="col">Source</th><th scope="col">Excerpt</th><th scope="col">Signal</th><th scope="col">Privacy</th></tr>
             </thead>
-            <tbody>
-              ${entries.slice(0, 60).map((e) => {
-                const priv = isEntryPrivate(e);
-                return `<tr class="${priv ? "is-private" : ""}">
-                  <td class="mono" style="white-space:nowrap;font-size:12px">${esc(e.date || "undated")}</td>
-                  <td class="small"><strong>${esc(e.kind)}</strong><br/><span class="muted">${esc(e.row_ref || "")}</span></td>
-                  <td><button class="btn-ghost" style="text-align:left;padding:0;border:none;background:none;font-weight:600;color:var(--ink)" data-open-entry="${esc(e.id)}">${esc(e.title)}</button><div class="small muted">${esc(e.text.slice(0, 120))}${e.text.length > 120 ? "…" : ""}</div></td>
-                  <td class="mono small" style="white-space:nowrap">${e.energy_score != null ? `E: ${e.energy_score > 0 ? "+" : ""}${e.energy_score}` : ""}${e.amount != null ? `<br/>$${e.amount.toFixed(0)}` : ""}${e.duration_hours != null ? `<br/>${e.duration_hours.toFixed(1)}h` : ""}</td>
-                  <td><button class="btn btn-sm ${priv ? "btn-primary" : ""}" data-toggle-entry-priv="${esc(e.id)}" data-val="${e.is_private ? "false" : "true"}">${priv ? "🔒 Private" : "Shareable"}</button></td>
-                </tr>`;
-              }).join("")}
+            <tbody id="entryTableBody">
+              ${renderEntryRows(entries)}
             </tbody>
           </table>
-          ${entries.length > 60 ? `<p class="small muted mt-2">Showing first 60 of ${entries.length} matching entries. Use search to narrow.</p>` : ""}
+          <p id="entryTableMeta" class="small muted mt-2">${entries.length > 60 ? `Showing first 60 of ${entries.length} matching entries. Use search to narrow.` : ""}</p>
         </div>
       </div>
     </div>
@@ -543,7 +558,8 @@ function renderAsk() {
         `}
       </div>
 
-      <form class="chat-composer" id="chatForm">
+      <form class="chat-composer" id="chatForm" role="search" aria-label="Ask a question about your year">
+        <label for="chatInput" class="sr-only">Ask a question about your year</label>
         <input id="chatInput" placeholder="e.g., Which months drained me most, and why?" autocomplete="off" />
         <button class="btn btn-primary" type="submit" id="chatSendBtn">Ask →</button>
       </form>
@@ -821,6 +837,29 @@ function render() {
   bindViewEvents();
 }
 
+let lastFocusedEl = null;
+
+function openOverlay(id) {
+  lastFocusedEl = document.activeElement;
+  const el = $(id);
+  if (!el) return;
+  el.classList.add("open");
+  el.setAttribute("aria-hidden", "false");
+  const focusable = el.querySelector("button, input, textarea, select, [tabindex='0']");
+  if (focusable) focusable.focus();
+}
+
+function closeOverlay(id) {
+  const el = $(id);
+  if (!el) return;
+  el.classList.remove("open");
+  el.setAttribute("aria-hidden", "true");
+  if (lastFocusedEl && typeof lastFocusedEl.focus === "function") {
+    lastFocusedEl.focus();
+    lastFocusedEl = null;
+  }
+}
+
 // ---------- EVIDENCE DRAWER ----------
 function openEvidenceDrawer(entryId) {
   const entry = getEntryById(entryId);
@@ -866,7 +905,7 @@ function openEvidenceDrawer(entryId) {
     }
   }
   $("drawerTitle").textContent = entry ? entry.source_name : "Evidence Record";
-  $("evidenceDrawer").classList.add("open");
+  openOverlay("evidenceDrawer");
 }
 
 // ---------- ACTIONS ----------
@@ -1082,21 +1121,41 @@ function bindViewEvents() {
     };
   });
 
-  // Entry filters (debounced search avoids rebuilding whole view per keystroke)
+  // Entry filters (targeted tbody update avoids rebuilding whole view per keystroke)
+  const updateFilteredTable = () => {
+    const filtered = getFilteredEntries();
+    const tbody = $("entryTableBody");
+    const title = $("entryBrowserTitle");
+    const meta = $("entryTableMeta");
+    if (!tbody) return;
+    tbody.innerHTML = renderEntryRows(filtered);
+    if (title) title.textContent = `Individual Entries (${filtered.length})`;
+    if (meta) meta.textContent = filtered.length > 60 ? `Showing first 60 of ${filtered.length} matching entries. Use search to narrow.` : "";
+    tbody.querySelectorAll("[data-open-entry]").forEach((el) => {
+      el.onclick = () => openEvidenceDrawer(el.dataset.openEntry);
+    });
+    tbody.querySelectorAll("[data-toggle-entry-priv]").forEach((el) => {
+      el.onclick = async () => {
+        S.state = await apiJson(`/api/entries/${el.dataset.toggleEntryPriv}/privacy`, {
+          method: "PATCH",
+          body: JSON.stringify({ is_private: el.dataset.val === "true" }),
+        });
+        toast("Entry privacy updated", "success");
+        syncEntryIndex();
+        updateChrome();
+        updateFilteredTable();
+      };
+    });
+  };
   const sfs = $("sourceFilterSelect");
-  if (sfs) sfs.onchange = () => { S.sourceFilter = sfs.value; render(); };
+  if (sfs) sfs.onchange = () => { S.sourceFilter = sfs.value; updateFilteredTable(); };
   const ssi = $("sourceSearchInput");
   if (ssi) {
     let timer = null;
     ssi.oninput = () => {
       S.sourceSearch = ssi.value;
       clearTimeout(timer);
-      timer = setTimeout(() => {
-        const pos = ssi.selectionStart;
-        render();
-        const again = $("sourceSearchInput");
-        if (again) { again.focus(); again.setSelectionRange(pos, pos); }
-      }, 140);
+      timer = setTimeout(updateFilteredTable, 120);
     };
   }
 
@@ -1111,7 +1170,7 @@ function bindViewEvents() {
       S.challengeTargetId = ins.id;
       $("challengeOriginalBox").innerHTML = `<strong>${esc(ins.title)}</strong><div class="muted mt-2">${esc(ins.summary)}</div>`;
       $("challengeText").value = "";
-      $("challengeModal").classList.add("open");
+      openOverlay("challengeModal");
     };
   });
   document.querySelectorAll("[data-undo-id]").forEach((el) => {
@@ -1304,15 +1363,25 @@ function initChrome() {
     };
   });
 
-  $("mobileMenuBtn").onclick = () => $("sidebar").classList.toggle("open");
-  $("closeDrawerBtn").onclick = () => $("evidenceDrawer").classList.remove("open");
-  $("evidenceDrawer").onclick = (e) => { if (e.target === $("evidenceDrawer")) $("evidenceDrawer").classList.remove("open"); };
+  $("mobileMenuBtn").onclick = () => {
+    const isOpen = $("sidebar").classList.toggle("open");
+    $("mobileMenuBtn").setAttribute("aria-expanded", String(isOpen));
+  };
+  $("closeDrawerBtn").onclick = () => closeOverlay("evidenceDrawer");
+  $("evidenceDrawer").onclick = (e) => { if (e.target === $("evidenceDrawer")) closeOverlay("evidenceDrawer"); };
 
   document.querySelectorAll("[data-close-modal]").forEach((b) => {
-    b.onclick = () => $(b.dataset.closeModal).classList.remove("open");
+    b.onclick = () => closeOverlay(b.dataset.closeModal);
   });
   document.querySelectorAll(".modal-backdrop").forEach((bd) => {
-    bd.onclick = (e) => { if (e.target === bd) bd.classList.remove("open"); };
+    bd.onclick = (e) => { if (e.target === bd) closeOverlay(bd.id); };
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      ["evidenceDrawer", "challengeModal", "engineModal", "workspaceModal"].forEach((id) => {
+        if ($(id)?.classList.contains("open")) closeOverlay(id);
+      });
+    }
   });
 
   $("modePersonalBtn").onclick = () => { if (S.state?.mode !== "personal") loadSample("personal"); };
@@ -1339,7 +1408,7 @@ function initChrome() {
         body: JSON.stringify({ challenge_type: S.challengeType, user_challenge: text }),
       });
       S.state = res.state;
-      $("challengeModal").classList.remove("open");
+      closeOverlay("challengeModal");
       toast("Conclusion reshaped & logged in revision history!", "success");
       render();
     }).catch((e) => toast(e.message, "error"));
@@ -1367,7 +1436,7 @@ function initChrome() {
     $("engBaseUrl").value = cfg.base_url || "";
     $("engTestResult").textContent = "";
     syncEngFields();
-    $("engineModal").classList.add("open");
+    openOverlay("engineModal");
   };
   $("testEngineBtn").onclick = async () => {
     const resEl = $("engTestResult");
@@ -1397,6 +1466,7 @@ function initChrome() {
       base_url: $("engBaseUrl").value.trim(),
     });
     $("engineModal").classList.remove("open");
+    $("engineModal").setAttribute("aria-hidden", "true");
     updateChrome();
     toast("AI Engine settings saved! Hit Re-analyze to use.", "success");
   };
@@ -1406,7 +1476,7 @@ function initChrome() {
     $("wsOwnerInput").value = S.state.owner_name;
     $("wsYearInput").value = S.state.year;
     $("wsGoalsInput").value = (S.state.stated_goals || []).join("\n");
-    $("workspaceModal").classList.add("open");
+    openOverlay("workspaceModal");
   };
   $("saveWorkspaceBtn").onclick = async () => {
     S.state = await apiJson("/api/workspace", {
@@ -1417,7 +1487,7 @@ function initChrome() {
         stated_goals: $("wsGoalsInput").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
       }),
     });
-    $("workspaceModal").classList.remove("open");
+    closeOverlay("workspaceModal");
     render();
     toast("Workspace context saved", "success");
   };
