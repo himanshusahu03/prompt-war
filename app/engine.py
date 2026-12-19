@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import json
 import os
 import re
@@ -9,9 +10,6 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 import httpx
-import numpy as np
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
 
 from app.models import (
     AnalysisOverview,
@@ -91,6 +89,24 @@ def _engine_label(provider: str, model: str) -> tuple[str, str]:
     return f"Live GenAI · {provider.title()} ({model})", "live_genai"
 
 
+_SHARED_CLIENT: Optional[httpx.AsyncClient] = None
+
+
+def _get_http_client() -> httpx.AsyncClient:
+    """Reuse a pooled keep-alive AsyncClient across LLM calls to avoid repeated TLS handshakes."""
+    global _SHARED_CLIENT
+    if _SHARED_CLIENT is None or _SHARED_CLIENT.is_closed:
+        _SHARED_CLIENT = httpx.AsyncClient(
+            timeout=45.0,
+            limits=httpx.Limits(max_keepalive_connections=10, max_connections=20),
+        )
+    return _SHARED_CLIENT
+
+
+def _mean(values: list[float]) -> float:
+    return sum(values) / len(values) if values else 0.0
+
+
 async def _call_llm(
     provider: str,
     api_key: str,
@@ -100,8 +116,9 @@ async def _call_llm(
     user_prompt: str,
     expect_json: bool = False,
 ) -> str:
-    """Invoke live Gemini or OpenAI-compatible chat endpoint via httpx."""
-    async with httpx.AsyncClient(timeout=45.0) as client:
+    """Invoke live Gemini or OpenAI-compatible chat endpoint via pooled httpx client."""
+    client = _get_http_client()
+    if True:
         if provider == "gemini":
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
             body: dict[str, Any] = {
@@ -217,8 +234,8 @@ def compute_month_summaries(state: WorkspaceState) -> list[MonthSummary]:
 
         energies = [e.energy_score for e in ents if e.energy_score is not None]
         sents = [e.sentiment_score for e in ents if e.sentiment_score is not None]
-        avg_e = round(float(np.mean(energies)), 2) if energies else None
-        avg_s = round(float(np.mean(sents)), 2) if sents else None
+        avg_e = round(_mean(energies), 2) if energies else None
+        avg_s = round(_mean(sents), 2) if sents else None
 
         mtg_hrs = round(sum(e.duration_hours or 0.0 for e in ents if e.kind == "calendar"), 1)
         spend = round(
@@ -318,7 +335,7 @@ def _local_analyze(state: WorkspaceState, months: list[MonthSummary]) -> tuple[A
     top_energy = energizing_sorted[:2]
 
     all_energies = [e.energy_score for e in entries if e.energy_score is not None]
-    avg_energy = round(float(np.mean(all_energies)), 2) if all_energies else None
+    avg_energy = round(_mean(all_energies), 2) if all_energies else None
     total_mtg = round(sum(m.meeting_hours for m in months), 1)
     total_spend = round(sum(m.total_spend for m in months), 2)
 
@@ -800,25 +817,60 @@ Aim for 6 to 8 high-signal insights spanning pattern, turning_point, blind_spot,
     return months, overview, local_insights
 
 
+_TOKEN_RE = re.compile(r"[a-z0-9]{2,}")
+
+
+def _tokenize_tfidf(text: str) -> list[str]:
+    return [t for t in _TOKEN_RE.findall(text.lower()) if t not in STOPWORDS]
+
+
 def _retrieve_relevant_entries(question: str, entries: list[YearEntry], top_k: int = 8) -> list[YearEntry]:
+    """Zero-dependency TF-IDF cosine similarity retriever (fast startup, no sklearn/scipy)."""
     if not entries:
         return []
-    docs = [f"{e.title} {e.text} {e.category or ''} {' '.join(e.tags)} {e.date or ''}" for e in entries]
-    try:
-        vec = TfidfVectorizer(stop_words="english", max_features=2000)
-        mat = vec.fit_transform(docs + [question])
-        sims = cosine_similarity(mat[-1], mat[:-1]).flatten()
-        ranked = np.argsort(-sims)
-        picked = [entries[i] for i in ranked[:top_k] if sims[i] > 0.04]
-        return picked
-    except Exception:
-        q_tokens = set(re.findall(r"[a-z]{3,}", question.lower()))
-        scored = []
-        for e in entries:
-            toks = set(re.findall(r"[a-z]{3,}", (e.title + " " + e.text).lower()))
-            scored.append((len(q_tokens & toks), e))
-        scored.sort(key=lambda x: x[0], reverse=True)
-        return [e for s, e in scored[:top_k] if s > 0]
+    q_tokens = _tokenize_tfidf(question)
+    if not q_tokens:
+        return []
+    q_tf = Counter(q_tokens)
+
+    doc_tfs: list[Counter[str]] = []
+    df: Counter[str] = Counter()
+    for e in entries:
+        toks = _tokenize_tfidf(f"{e.title} {e.text} {e.category or ''} {' '.join(e.tags)} {e.date or ''}")
+        tf = Counter(toks)
+        doc_tfs.append(tf)
+        for term in tf:
+            df[term] += 1
+
+    n_docs = len(entries)
+    idf: dict[str, float] = {}
+    for term in q_tf:
+        idf[term] = math.log((1 + n_docs) / (1 + df.get(term, 0))) + 1.0
+
+    q_vec = {t: (1.0 + math.log(cnt)) * idf[t] for t, cnt in q_tf.items()}
+    q_norm = math.sqrt(sum(v * v for v in q_vec.values())) or 1.0
+
+    scored: list[tuple[float, YearEntry]] = []
+    for e, tf in zip(entries, doc_tfs):
+        if not tf:
+            continue
+        dot = 0.0
+        for t, qv in q_vec.items():
+            dcnt = tf.get(t)
+            if dcnt:
+                dot += qv * ((1.0 + math.log(dcnt)) * idf[t])
+        if dot <= 0.0:
+            continue
+        # Normalize doc vector magnitude using log-tf and smoothed idf
+        d_norm = math.sqrt(
+            sum(((1.0 + math.log(c)) * (math.log((1 + n_docs) / (1 + df[t])) + 1.0)) ** 2 for t, c in tf.items())
+        ) or 1.0
+        sim = dot / (q_norm * d_norm)
+        if sim > 0.04:
+            scored.append((sim, e))
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return [e for _, e in scored[:top_k]]
 
 
 async def answer_question(
@@ -1008,7 +1060,7 @@ Return JSON:
         for q, ms in quarters.items():
             cnt = sum(m.entry_count for m in ms)
             ens = [m.avg_energy for m in ms if m.avg_energy is not None]
-            avg_e = f"{np.mean(ens):+.2f}" if ens else "n/a"
+            avg_e = f"{_mean(ens):+.2f}" if ens else "n/a"
             mtg = sum(m.meeting_hours for m in ms)
             lines.append(f"- **{q}**: {cnt} entries · avg energy **{avg_e}** · {mtg:.1f}h calendar load" + (" *(thin coverage)*" if cnt < 8 else ""))
         cites = [_make_citation(e, priv_src) for e in relevant[:4]]
@@ -1022,7 +1074,7 @@ Return JSON:
             rel = _retrieve_relevant_entries(g, state.entries, top_k=2)
             cites.extend(_make_citation(e, priv_src) for e in rel)
             if rel:
-                avg_e = np.mean([e.energy_score for e in rel if e.energy_score is not None] or [0.0])
+                avg_e = _mean([e.energy_score for e in rel if e.energy_score is not None] or [0.0])
                 status = "supported by evidence" if avg_e >= 0.2 else "mixed / strained"
                 lines.append(f"- **{g}** — *{status}* (closest evidence: {rel[0].date or 'undated'}, \"{rel[0].title}\")")
             else:
@@ -1043,7 +1095,7 @@ Return JSON:
                 engine_label=eng_label,
             )
         cites = [_make_citation(e, priv_src) for e in relevant[:5]]
-        avg_e = np.mean([e.energy_score for e in relevant if e.energy_score is not None] or [0.0])
+        avg_e = _mean([e.energy_score for e in relevant if e.energy_score is not None] or [0.0])
         m_hits = sorted({MONTH_NAMES[e.month] for e in relevant if e.month})
         lines = [
             f"I found **{len(relevant)}** entries related to your question"
@@ -1482,7 +1534,7 @@ async def generate_story(
             "month": m,
             "label": MONTH_NAMES[m],
             "count": len(ents),
-            "avg_energy": round(float(np.mean(ens)), 2) if ens else None,
+            "avg_energy": round(_mean(ens), 2) if ens else None,
             "meeting_hours": round(sum(e.duration_hours or 0.0 for e in ents if e.kind == "calendar"), 1),
         })
 

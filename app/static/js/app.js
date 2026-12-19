@@ -16,6 +16,7 @@ const CONF_META = {
 
 const S = {
   state: null,
+  entryMap: new Map(),
   view: "overview",
   insightFilter: "all",
   sourceSearch: "",
@@ -26,6 +27,12 @@ const S = {
   challengeType: "Missing context",
   busy: false,
 };
+
+function syncEntryIndex() {
+  const m = new Map();
+  for (const e of S.state?.entries || []) m.set(e.id, e);
+  S.entryMap = m;
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -38,7 +45,7 @@ function toast(msg, kind = "default") {
 }
 
 function getEntryById(id) {
-  return (S.state?.entries || []).find((e) => e.id === id) || null;
+  return S.entryMap.get(id) || null;
 }
 
 function isSourcePrivate(srcId) {
@@ -799,6 +806,7 @@ function renderStory() {
 // ---------- RENDER ROUTER ----------
 function render() {
   if (!S.state) return;
+  syncEntryIndex();
   updateChrome();
   const root = $("viewRoot");
   if (S.view === "overview") root.innerHTML = renderOverview();
@@ -1074,17 +1082,23 @@ function bindViewEvents() {
     };
   });
 
-  // Entry filters
+  // Entry filters (debounced search avoids rebuilding whole view per keystroke)
   const sfs = $("sourceFilterSelect");
   if (sfs) sfs.onchange = () => { S.sourceFilter = sfs.value; render(); };
   const ssi = $("sourceSearchInput");
-  if (ssi) ssi.oninput = () => {
-    S.sourceSearch = ssi.value;
-    const pos = ssi.selectionStart;
-    render();
-    const again = $("sourceSearchInput");
-    if (again) { again.focus(); again.setSelectionRange(pos, pos); }
-  };
+  if (ssi) {
+    let timer = null;
+    ssi.oninput = () => {
+      S.sourceSearch = ssi.value;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const pos = ssi.selectionStart;
+        render();
+        const again = $("sourceSearchInput");
+        if (again) { again.focus(); again.setSelectionRange(pos, pos); }
+      }, 140);
+    };
+  }
 
   // Insight filters & actions
   document.querySelectorAll("[data-ifilter]").forEach((el) => {

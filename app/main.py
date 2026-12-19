@@ -9,8 +9,9 @@ from pathlib import Path
 from typing import Any, Optional
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -39,6 +40,8 @@ from app.parsers import extract_text_from_binary, parse_source_content, score_se
 from app.privacy import partition_entries
 from app.samples import build_sample_workspace
 from app.storage import (
+    get_cached_state_json,
+    get_cached_story_json,
     list_public_stories,
     load_public_story,
     load_state,
@@ -51,12 +54,26 @@ load_dotenv()
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 app = FastAPI(title="Yearlens", version="1.0.0")
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def add_cache_headers(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path.startswith("/static/css/") or path.startswith("/static/js/"):
+        response.headers.setdefault("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400")
+    elif path in {"/", "/api/state"} or path.startswith("/story/"):
+        response.headers.setdefault("Cache-Control", "no-cache")
+    return response
+
+
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -138,8 +155,11 @@ async def api_engine_test(cfg: EngineConfigRequest):
 # --- Routes: Workspace State ---
 @app.get("/api/state")
 async def get_state():
+    cached = get_cached_state_json()
+    if cached is not None:
+        return Response(content=cached, media_type="application/json")
     st = await _get_or_init_state()
-    return st.model_dump()
+    return Response(content=st.model_dump_json(), media_type="application/json")
 
 
 class MetaUpdateRequest(BaseModel):
@@ -659,10 +679,10 @@ async def api_list_stories():
 
 @app.get("/api/stories/{story_id}")
 async def api_get_story(story_id: str):
-    story = load_public_story(story_id)
-    if not story:
+    cached = get_cached_story_json(story_id)
+    if cached is None:
         raise HTTPException(status_code=404, detail="Shared story not found")
-    return story.model_dump()
+    return Response(content=cached, media_type="application/json")
 
 
 @app.get("/api/stories/{story_id}/export-html", response_class=HTMLResponse)
