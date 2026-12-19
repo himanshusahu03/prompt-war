@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Yearlens — Honest GenAI Year-in-Review</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark">Y</div>
+        <div>
+          <div class="brand-name">Yearlens</div>
+          <div class="brand-sub">Honest GenAI Reflection</div>
+        </div>
+      </div>
+
+      <div class="mode-switch" role="group" aria-label="Workspace mode">
+        <button class="mode-btn active" data-mode="personal" id="modePersonalBtn">Personal</button>
+        <button class="mode-btn" data-mode="team" id="modeTeamBtn">Team</button>
+      </div>
+
+      <nav class="nav-list" id="navList">
+        <button class="nav-item active" data-view="overview">
+          <span class="nav-left"><span class="nav-icon">◐</span>Overview</span>
+          <span class="nav-badge" id="badgeOverview">—</span>
+        </button>
+        <button class="nav-item" data-view="sources">
+          <span class="nav-left"><span class="nav-icon">◫</span>Sources & Privacy</span>
+          <span class="nav-badge" id="badgeSources">0</span>
+        </button>
+        <button class="nav-item" data-view="insights">
+          <span class="nav-left"><span class="nav-icon">✦</span>Insights & Evidence</span>
+          <span class="nav-badge" id="badgeInsights">0</span>
+        </button>
+        <button class="nav-item" data-view="ask">
+          <span class="nav-left"><span class="nav-icon">◌</span>Ask Your Year</span>
+          <span class="nav-badge" id="badgeChat">0</span>
+        </button>
+        <button class="nav-item" data-view="plan">
+          <span class="nav-left"><span class="nav-icon">↗</span>2027 Plan</span>
+          <span class="nav-badge" id="badgePlan">0</span>
+        </button>
+        <button class="nav-item" data-view="story">
+          <span class="nav-left"><span class="nav-icon">▤</span>Shareable Story</span>
+          <span class="nav-badge" id="badgeStory">✓</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sample-box">
+          <strong>Load Demo Year</strong>
+          <div class="sample-links">
+            <button class="btn btn-sm" style="flex:1" id="loadPersonalSampleBtn">Maya (2026)</button>
+            <button class="btn btn-sm" style="flex:1" id="loadTeamSampleBtn">Team (2026)</button>
+          </div>
+        </div>
+        <button class="btn btn-sm" id="openWorkspaceSettingsBtn">⚙ Workspace & Goals</button>
+      </div>
+    </aside>
+
+    <!-- Main -->
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Toggle menu">☰</button>
+          <span class="workspace-title" id="topbarOwner">Maya Chen</span>
+          <span class="workspace-year-tag" id="topbarYear">2026</span>
+        </div>
+        <div class="topbar-right">
+          <button class="status-pill privacy" id="privacyPill" title="Open privacy settings">
+            <span>🔒</span>
+            <span id="privacyPillText">0 private</span>
+          </button>
+          <button class="status-pill" id="enginePill" title="Configure GenAI Engine">
+            <span class="dot"></span>
+            <span id="enginePillText">Local Engine</span>
+          </button>
+          <button class="btn btn-accent btn-sm" id="reanalyzeBtn">↻ Re-analyze</button>
+        </div>
+      </header>
+
+      <main class="content" id="viewRoot">
+        <div class="empty-state">
+          <div class="spinner dark" style="margin:0 auto 12px"></div>
+          <p class="muted">Loading your reflection workspace…</p>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Evidence Inspector Drawer -->
+  <div class="drawer-backdrop" id="evidenceDrawer">
+    <div class="drawer-panel">
+      <div class="flex items-center justify-between">
+        <div>
+          <div class="eyebrow" style="margin:0">Evidence Inspector</div>
+          <h3 style="font-family:var(--font-serif);margin:4px 0 0;font-size:21px" id="drawerTitle">Source Record</h3>
+        </div>
+        <button class="btn btn-sm" id="closeDrawerBtn">✕ Close</button>
+      </div>
+      <div id="drawerBody" class="stack"></div>
+    </div>
+  </div>
+
+  <!-- Challenge & Reshape Modal -->
+  <div class="modal-backdrop" id="challengeModal">
+    <div class="modal-card">
+      <div class="flex items-center justify-between">
+        <div>
+          <div class="eyebrow" style="margin:0">Push Back & Reshape</div>
+          <h3 style="font-family:var(--font-serif);margin:4px 0 0;font-size:22px">Challenge this conclusion</h3>
+        </div>
+        <button class="btn btn-sm" data-close-modal="challengeModal">✕</button>
+      </div>
+      <div id="challengeOriginalBox" class="card-soft mt-3 small"></div>
+      <div class="mt-3">
+        <div class="field-label">What did Yearlens get wrong?</div>
+        <div class="pill-tabs" id="challengeTypeTabs">
+          <button class="pill-tab active" data-ctype="Missing context">Missing context</button>
+          <button class="pill-tab" data-ctype="One-off anomaly">One-off anomaly</button>
+          <button class="pill-tab" data-ctype="Too harsh">Too harsh</button>
+          <button class="pill-tab" data-ctype="Too optimistic">Too optimistic</button>
+          <button class="pill-tab" data-ctype="Wrong cause">Wrong cause</button>
+        </div>
+      </div>
+      <div>
+        <label class="field-label" for="challengeText">Your pushback or real-world context</label>
+        <textarea class="textarea" id="challengeText" placeholder="e.g., That September workshop expense was reimbursed, or I actually loved working with Priya on that sprint even though hours were high..."></textarea>
+      </div>
+      <div class="flex items-center justify-between mt-4">
+        <span class="small muted">Revisions flow into your 2027 Plan & Story.</span>
+        <div class="flex gap-2">
+          <button class="btn" data-close-modal="challengeModal">Cancel</button>
+          <button class="btn btn-accent" id="submitChallengeBtn">Reshape Conclusion</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- AI Engine Settings Modal -->
+  <div class="modal-backdrop" id="engineModal">
+    <div class="modal-card">
+      <div class="flex items-center justify-between">
+        <div>
+          <div class="eyebrow" style="margin:0">Generative AI Engine</div>
+          <h3 style="font-family:var(--font-serif);margin:4px 0 0;font-size:22px">Connect your LLM provider</h3>
+        </div>
+        <button class="btn btn-sm" data-close-modal="engineModal">✕</button>
+      </div>
+      <p class="small muted mt-2">
+        Yearlens works out of the box with its grounded Local Analytical Engine. Connect a <strong>Gemini</strong> or <strong>OpenAI-compatible</strong> key to power full live Generative AI synthesis, Q&A, reshaping, planning, and storytelling. Your key stays strictly in your browser and is never saved to shared stories.
+      </p>
+      <div class="stack mt-3">
+        <div>
+          <label class="field-label" for="engProvider">Provider</label>
+          <select class="select" id="engProvider">
+            <option value="local">Local Analytical Engine (No key needed)</option>
+            <option value="gemini">Google Gemini API</option>
+            <option value="openai">OpenAI API</option>
+            <option value="custom">Custom OpenAI-Compatible Endpoint</option>
+          </select>
+        </div>
+        <div id="engKeyFields" style="display:none" class="stack">
+          <div>
+            <label class="field-label" for="engApiKey">API Key</label>
+            <input type="password" class="input" id="engApiKey" placeholder="AIza... or sk-..." />
+          </div>
+          <div>
+            <label class="field-label" for="engModel">Model</label>
+            <input type="text" class="input" id="engModel" placeholder="gemini-2.5-flash" />
+          </div>
+          <div id="engBaseUrlWrap" style="display:none">
+            <label class="field-label" for="engBaseUrl">Base URL</label>
+            <input type="text" class="input" id="engBaseUrl" placeholder="https://api.openai.com/v1" />
+          </div>
+        </div>
+        <div id="engTestResult" class="small"></div>
+      </div>
+      <div class="flex items-center justify-between mt-4">
+        <button class="btn" id="testEngineBtn">Test Connection</button>
+        <div class="flex gap-2">
+          <button class="btn" data-close-modal="engineModal">Cancel</button>
+          <button class="btn btn-primary" id="saveEngineBtn">Save Engine Settings</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Workspace Settings Modal -->
+  <div class="modal-backdrop" id="workspaceModal">
+    <div class="modal-card">
+      <div class="flex items-center justify-between">
+        <div>
+          <div class="eyebrow" style="margin:0">Workspace & Stated Goals</div>
+          <h3 style="font-family:var(--font-serif);margin:4px 0 0;font-size:22px">Set your context</h3>
+        </div>
+        <button class="btn btn-sm" data-close-modal="workspaceModal">✕</button>
+      </div>
+      <div class="stack mt-3">
+        <div class="grid-2">
+          <div>
+            <label class="field-label" for="wsOwnerInput">Person or Team Name</label>
+            <input class="input" id="wsOwnerInput" />
+          </div>
+          <div>
+            <label class="field-label" for="wsYearInput">Reflection Year</label>
+            <input class="input" type="number" id="wsYearInput" min="2000" max="2035" />
+          </div>
+        </div>
+        <div>
+          <label class="field-label" for="wsGoalsInput">Stated Goals for the Year (one per line — used to detect blind spots!)</label>
+          <textarea class="textarea" id="wsGoalsInput" placeholder="Protect deep work mornings&#10;Save $6,000&#10;Ship one meaningful project"></textarea>
+        </div>
+        <div class="card-soft">
+          <div class="small" style="font-weight:650;margin-bottom:8px">Backup or Start Fresh</div>
+          <div class="flex gap-2 wrap">
+            <a class="btn btn-sm" href="/api/workspace/export">↓ Export Workspace JSON</a>
+            <label class="btn btn-sm" style="cursor:pointer">↑ Import JSON<input type="file" id="importWsInput" accept=".json" hidden /></label>
+            <button class="btn btn-sm" id="clearWsBtn" style="color:var(--rose)">Clear All Data</button>
+          </div>
+        </div>
+      </div>
+      <div class="flex justify-between mt-4" style="justify-content:flex-end;gap:8px">
+        <button class="btn" data-close-modal="workspaceModal">Cancel</button>
+        <button class="btn btn-primary" id="saveWorkspaceBtn">Save Context</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toasts"></div>
+
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

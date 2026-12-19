@@ -1,21 +1,24 @@
-# Almanac — Honest GenAI Year-in-Review Assistant
+# Yearlens — Honest GenAI Year-in-Review Assistant
 
-Almanac turns a person's or team's scattered year — journal notes, calendar exports (`.ics`), expense/activity CSVs, project logs, and sprint retrospectives — into an honest, evidence-backed reflection, a realistic plan for the year ahead, and a privacy-verified shareable year-in-review story.
+Yearlens turns a person's or team's scattered year — journal notes, calendar `.ics` exports, expense or activity CSVs, project logs, retrospectives, PDFs, and DOCX files — into an honest, evidence-backed reflection, an interactive Q&A conversation, a realistic year-ahead plan, and a privacy-verified shareable story.
 
 ## Key Features
+- **Personal & Team modes** with cohesive sample datasets (`Maya Chen 2026` & `Northstar Platform Team 2026`).
+- **Multi-format ingestion**: `.csv`, `.ics`, `.md`, `.txt`, `.json`, `.pdf`, `.docx`, drag-and-drop upload, or direct paste.
+- **Hybrid Generative AI Engine**: Works immediately with a grounded Local Analytical Engine, and supports live **Google Gemini**, **OpenAI**, or custom OpenAI-compatible API keys directly in **AI Engine Settings** (or via `.env`).
+- **Evidence-tied insights**: Patterns, Turning Points, Blind Spots, and plain **Thin-Evidence Admissions** with confidence scores and clickable Citation Chips opening the **Evidence Inspector Drawer**.
+- **Ask Anything & Challenge/Reshape**: Ask free-form questions like *"Which months drained me most, and why?"*, challenge any insight or answer, revise conclusions in place with Revision History + Undo, and carry reshaped truths into next year's plan.
+- **Realistic 2027 Plan Builder**: Keep / Stop / Start actions, Q1–Q4 arc, weekly capacity limits, Reality Audit, overcommitment warnings, inline editing, and Markdown export.
+- **Privacy-First Shareable Story**: File-level, entry-level, and insight-level privacy locks, custom term/email/currency redaction, live **Privacy Shield Audit**, Slide Deck & Scroll views, persistent `/story/{id}` link, standalone HTML export, Markdown copy, and print-to-PDF.
 
-- **Multi-Source Ingestion**: Upload `.md`, `.txt`, `.csv`, `.tsv`, `.ics`, `.json`, `.docx`, `.pdf`, or paste notes directly. Auto-detects type, dates, energy cues, amounts, durations, and tags.
-- **Patterns, Turning Points, Blind Spots & Honest Gaps**: Every insight links directly to exact verbatim evidence citations (`[E-014]`) with confidence badges (`Strong`, `Moderate`, `Thin evidence`) and plain admissions when data is sparse or missing.
-- **Ask Anything About Your Year**: Conversational grounded Q&A (e.g., *"Which months drained me most, and why?"*) with clickable citations, honesty limits, follow-ups, and one-click promotion to Insights.
-- **Challenge & Reshape Conclusions**: Dispute, refine, add context, downgrade confidence, or edit any insight directly. Revision history preserves the original claim vs. your reshaped conclusion.
-- **Realistic Next-Year Plan**: Evidence-linked Q1–Q4 plan organized by Start / Stop / Protect / Experiment, with Minimum Viable Habits, early warning signals, quarterly capacity load meter, and AI Reality Check.
-- **Privacy-Verified Shareable Story**: Mark any source, record, insight, or plan item **Private** (plus keyword auto-flagging). Publish frozen shareable links (`/s/<token>`) or export standalone HTML / Markdown / PDF with a live zero-leak privacy audit.
-- **Dual-Mode GenAI Engine**: Works instantly offline with a local analytical reflection engine, AND supports live **Gemini** (`gemini-2.5-flash`, `gemini-2.5-pro`) or **OpenAI** (`gpt-4o-mini`, `gpt-4o`) API keys right from Settings.
-
-## Running Locally
-
-```bash
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+## Quick Start
+```powershell
+cd C:\Users\ASUS\.gemini\antigravity\scratch\yearlens
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8088
 ```
+Then open `http://127.0.0.1:8088` in your browser.
 
-Then open `http://127.0.0.1:8000` in your browser.
+## Tests
+```powershell
+python -m pytest -q
+```
